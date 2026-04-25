@@ -1,166 +1,441 @@
-# Gojek API Authentication Changes (v5.x)
+# Gojek Authentication Changes
 
-## Summary
+## Overview
 
-As of Gojek app version 5.x, the authentication system has been migrated from `goid.gojekapi.com` to `accounts.goto-products.com`. The old endpoints return 404.
+Gojek has migrated authentication from `goid.gojekapi.com` to `accounts.goto-products.com`. This document describes the new authentication flows based on captured iOS traffic from Gojek app v5.57.1.
 
-## Key Findings
-
-### iOS vs Android
-
-| Feature | iOS | Android |
-|---------|-----|---------|
-| Firebase App Check | **NOT required** | Required |
-| Auth domain | `accounts.goto-products.com` | `accounts.goto-products.com` |
-| Certificate pinning | No (mitmproxy works) | Yes (blocks mitmproxy) |
-| Signature headers (X-E1/E2/E3/M1) | Required for API calls | Required for API calls |
-
-### What Changed
-
-1. **Authentication domain migrated**
-   - Old: `goid.gojekapi.com/goid/login/request` → Returns 404
-   - New: `accounts.goto-products.com/goto-auth/*`
-
-2. **New login flow** (via `accounts.goto-products.com`)
-   - `POST /goto-auth/login/methods` — Check phone number, get verification methods
-   - `POST /cvs/v1/initiate` — Request OTP (SMS or WhatsApp)
-   - `POST /cvs/v1/verify` — Submit OTP code
-   - `POST /goto-auth/token` — Exchange auth code for access/refresh tokens
-
-3. **SSO Login** (device-based, no OTP needed if device is registered)
-   - `POST /goto-auth/sso/login` — Returns account list + auth_code
-   - `POST /goto-auth/token` — Exchange auth_code for tokens
-
-4. **GoPay PIN verification** (via `customer.gopayapi.com`)
-   - `GET /api/v2/challenges/{id}/pin-page/nb` — Get PIN challenge
-   - `POST /api/v1/users/pin/tokens/nb` — Submit PIN
-
-5. **Signature headers required for API calls**
-   - `X-E1` — Per-request signature tied to URL path (cannot be reused across endpoints)
-   - `X-E2` — Static device fingerprint
-   - `X-E3` — MD5 hash of request body (GET requests: `d41d8cd98f00b204e9800998ecf8427e`)
-   - `X-M1` — Key-value pairs with timestamp
-
-### Authentication Flow
+## Base URL
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Login Flow (New User)                      │
-├─────────────────────────────────────────────────────────────┤
-│                                                               │
-│  1. POST /goto-auth/login/methods                            │
-│     Body: { phone_number, client_id, client_secret }         │
-│     Response: { methods: ["otp_sms", "otp_wa"],              │
-│                verification_id }                              │
-│                                                               │
-│  2. POST /cvs/v1/initiate                                    │
-│     Body: { verification_id, verification_method,             │
-│             phone_number, client_id, client_secret }          │
-│     Response: { otp_token, otp_length }                      │
-│                                                               │
-│  3. POST /cvs/v1/verify                                      │
-│     Body: { verification_id, otp_token, otp,                 │
-│             client_id, client_secret }                        │
-│     Response: { auth_code, account_id }                      │
-│                                                               │
-│  4. POST /goto-auth/token                                    │
-│     Body: { account_id, token: auth_code,                    │
-│             grant_type: "auth_code",                          │
-│             client_id, client_secret }                        │
-│     Response: { access_token, refresh_token }                │
-│                                                               │
-└─────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────┐
-│                SSO Flow (Registered Device)                   │
-├─────────────────────────────────────────────────────────────┤
-│                                                               │
-│  1. POST /goto-auth/sso/login                                │
-│     Body: { host_device_id, client_device_id,                │
-│             authorizer_id: "gopay:consumer:app",              │
-│             client_secret, sha_key }                          │
-│     Response: { account_list, auth_code }                    │
-│                                                               │
-│  2. POST /goto-auth/token                                    │
-│     Body: { account_id, token: auth_code,                    │
-│             grant_type: "auth_code",                          │
-│             client_id, client_secret }                        │
-│     Response: { access_token, refresh_token }                │
-│                                                               │
-└─────────────────────────────────────────────────────────────┘
+Old: https://goid.gojekapi.com
+New: https://accounts.goto-products.com
 ```
 
-### Required Headers
+## Authentication Flows
 
-#### For Authentication Endpoints (`accounts.goto-products.com`)
+### 1. PIN Flow (Existing Users)
+
+For users who have set up a PIN on their account:
+
 ```
-X-AppId: com.go-jek.ios
-X-AppVersion: 5.57.1
-X-DeviceOS: iOS, 26.3.1
-X-PhoneMake: Apple
-X-PhoneModel: iPhone
-X-Platform: iOS
-X-PushTokenType: APN
-X-UniqueId: <device-uuid>
-X-Session-ID: <session-uuid>
-X-User-Type: customer
-Content-Type: application/json
+POST /goto-auth/login/methods     → verification_id
+POST /cvs/v1/initiate (goto_pin)  → challenge_id
+POST /cvs/v1/verify (validation_jwt) → verification_token
+POST /goto-auth/accountlist       → 1fa_token
+POST /goto-auth/token (grant_type: cvs) → access_token
 ```
 
-#### For API Endpoints (`api.gojekapi.com`, `customer.gopayapi.com`)
-All of the above, plus:
+**Limitation**: The `validation_jwt` is an RS256-signed JWT containing the encrypted PIN, generated client-side by the iOS/Android app. This cannot be replicated without reverse-engineering the app's signing logic.
+
+### 2. OTP Flow (SMS/WhatsApp)
+
+For users choosing OTP verification:
+
 ```
-Authorization: Bearer <access_token>
-X-E1: <per-request-signature>
-X-E2: <device-fingerprint>
-X-E3: <md5-of-request-body>
-X-M1: <key-value-pairs-with-timestamp>
+POST /goto-auth/login/methods  → verification_id
+POST /cvs/v1/initiate (otp_sms/otp_wa) → otp_token
+POST /cvs/v1/verify (otp code) → verification_token
+POST /goto-auth/accountlist    → 1fa_token
+POST /goto-auth/token (grant_type: cvs) → access_token
 ```
 
-### Token Format
+**Note**: OTP verification sends a 4-digit code to the user's phone. The `otp_token` from initiate step must be included in the verify request.
 
-Tokens are JWE (JSON Web Encryption):
-- 5 parts separated by dots
-- Header: `{"alg":"dir","cty":"JWT","enc":"A128GCM","typ":"JWT","zip":"DEF"}`
-- ~1300 characters
+### 3. SSO Flow (Trusted Devices)
 
-### Credentials
+For devices that have been previously logged in:
 
-- `client_id`: `gojek:consumer:app`
-- `client_secret`: `pGwQ7oi8bKqqwvid09UrjqpkMEHklb`
-- `authorizer_id`: `gopay:consumer:app` (for SSO login)
+```
+POST /goto-auth/sso/login → auth_code
+POST /goto-auth/token (grant_type: auth_code) → access_token
+```
 
-### Deprecated Endpoints
+**Note**: SSO login only works on trusted devices. It returns `GoPay-1000` on fresh devices.
 
-| Old Endpoint | Status | Replacement |
-|-------------|--------|-------------|
-| `goid.gojekapi.com/goid/login/request` | 404 | `accounts.goto-products.com/goto-auth/login/methods` + `/cvs/v1/initiate` |
-| `goid.gojekapi.com/goid/token` | 404 | `accounts.goto-products.com/goto-auth/token` |
+## API Endpoints
 
-## SDK Changes
+### POST /goto-auth/login/methods
 
-The new `auth-gojek-node` SDK replaces `goid-gojek-node` for authentication:
+Get available login methods for a phone number.
+
+**Request:**
+```json
+{
+  "phone_number": "<PHONE_NUMBER>",
+  "email": "",
+  "client_id": "gojek:consumer:app",
+  "country_code": "+62",
+  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb"
+}
+```
+
+**Response:**
+```json
+{
+  "data": {
+    "default_method": "goto_pin",
+    "methods": ["goto_pin", "otp_email", "otp_wa", "otp_sms"],
+    "verification_id": "<VERIFICATION_ID>",
+    "social_media_linking": {
+      "is_google_linked": false,
+      "is_apple_linked": false
+    },
+    "phone_number": "<PHONE_NUMBER>",
+    "country_code": "+62"
+  },
+  "success": true
+}
+```
+
+### POST /cvs/v1/initiate
+
+Initiate verification (PIN or OTP).
+
+**Request (PIN):**
+```json
+{
+  "verification_method": "goto_pin",
+  "is_multiple_method": true,
+  "phone_number": "<PHONE_NUMBER>",
+  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "verification_id": "<VERIFICATION_ID>",
+  "flow": "login_1fa",
+  "country_code": "+62",
+  "client_id": "gojek:consumer:app"
+}
+```
+
+**Response (PIN):**
+```json
+{
+  "data": {
+    "challenge_id": "4e78c613-906a-4077-969d-89cc74ab5660",
+    "fr_token_details": {
+      "challenge_token": "",
+      "user_token": ""
+    },
+    "device_mapped_for_dbl": false
+  },
+  "success": true
+}
+```
+
+**Response (OTP):**
+```json
+{
+  "data": {
+    "otp_token": "a2f5302d-00ed-4cca-b939-841d2fd1b88e",
+    "otp_length": 4,
+    "retry_timer_in_seconds": [60, 60],
+    "metadata": {
+      "phone": "+62********7851"
+    }
+  },
+  "success": true
+}
+```
+
+### POST /cvs/v1/verify
+
+Verify PIN or OTP code.
+
+**Request (PIN):**
+```json
+{
+  "flow": "login_1fa",
+  "client_id": "gojek:consumer:app",
+  "verification_id": "<VERIFICATION_ID>",
+  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "verification_method": "goto_pin",
+  "data": {
+    "challenge_id": "4e78c613-906a-4077-969d-89cc74ab5660",
+    "validation_jwt": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9..."
+  }
+}
+```
+
+**Request (OTP):**
+```json
+{
+  "flow": "login_1fa",
+  "client_id": "gojek:consumer:app",
+  "verification_id": "<VERIFICATION_ID>",
+  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "verification_method": "otp_sms",
+  "data": {
+    "otp": "1234",
+    "otp_token": "a2f5302d-00ed-4cca-b939-841d2fd1b88e"
+  }
+}
+```
+
+**Response:**
+```json
+{
+  "data": {
+    "verification_token": "eyJhbGciOiJkaXIiLCJ0eXAiOiJKV1QiLCJjdHkiOiJKV1QiLCJlbmMiOiJBMTI4R0NNIiwidHlwIjoiSldUIiwiemlwIjoiREVGIn0..."
+  },
+  "success": true
+}
+```
+
+### POST /goto-auth/accountlist
+
+Get account list with verification token.
+
+**Headers:**
+```
+Verification-Token: Bearer <verification_token>
+```
+
+**Request:**
+```json
+{
+  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_id": "gojek:consumer:app"
+}
+```
+
+**Response:**
+```json
+{
+  "data": {
+    "account_list": [
+      {
+        "account_id": "<ACCOUNT_ID>",
+        "fullname": "",
+        "email": "",
+        "phone_number": "",
+        "image": ""
+      }
+    ],
+    "1fa_token": "eyJhbGciOiJkaXIi..."
+  },
+  "success": true
+}
+```
+
+### POST /goto-auth/token
+
+Exchange verification token for access token.
+
+**Request:**
+```json
+{
+  "token": "<1fa_token or auth_code>",
+  "grant_type": "cvs",
+  "client_id": "gojek:consumer:app",
+  "account_id": "<ACCOUNT_ID>",
+  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb"
+}
+```
+
+**Response:**
+```json
+{
+  "data": {
+    "access_token": "eyJhbGciOiJkaXIiLCJ0eXAiOiJKV1QiLCJjdHkiOiJKV1QiLCJlbmMiOiJBMTI4R0NNIiwidHlwIjoiSldUIiwiemlwIjoiREVGIn0..."
+  },
+  "success": true
+}
+```
+
+### POST /goto-auth/sso/login
+
+SSO login for trusted devices.
+
+**Request:**
+```json
+{
+  "host_device_id": "97163216-A917-4A09-AD90-3F48E7C13E4F",
+  "authorizer_id": "gopay:consumer:app",
+  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_device_id": "97163216-A917-4A09-AD90-3F48E7C13E4F",
+  "sha_key": "com.go-jek.ios"
+}
+```
+
+**Response:**
+```json
+{
+  "data": {
+    "account_list": [
+      {
+        "account_id": "<ACCOUNT_ID>",
+        "fullname": "<FULL_NAME>",
+        "email": "admin@mychaelgo.com",
+        "phone_number": "<PHONE_NUMBER>",
+        "country_code": "+62",
+        "image": "",
+        "last_active": "<TIMESTAMP>"
+      }
+    ],
+    "registered": true,
+    "auth_code": "eyJhbGciOiJkaXIi..."
+  },
+  "success": true
+}
+```
+
+## Required Headers
+
+All requests require these headers:
+
+| Header | Description | Example |
+|--------|-------------|---------|
+| X-AppId | App bundle ID | `com.go-jek.ios` |
+| X-AppVersion | App version | `5.57.1` |
+| X-DeviceOS | OS version | `iOS, 26.3.1` |
+| X-PhoneMake | Device manufacturer | `Apple` |
+| X-PhoneModel | Device model | `Apple, iPhone 17 Pro Max` |
+| X-Platform | Platform | `iOS` |
+| X-UniqueId | Device UUID | `97163216-A917-4A09-AD90-3F48E7C13E4F` |
+| X-Session-ID | Session UUID | `F7FC4B18-AA64-49A6-975F-76EC1123E06B` |
+| X-M1 | Timestamp token | `13:1001,14:1777126222,3:1777119284470-9716321,12:VKEY_DISABLED` |
+| X-E1 | Request signature | `ea9573a051acb3100ab51177766d7fd9...` |
+| X-E2 | Device fingerprint | `C3948F5848C29AB28455A1BFA32A8` |
+| X-E3 | Body MD5 hash | `2f95e9c4262b54b5b0e2f2337eac1bc7` |
+
+## X-E1 Signature Header
+
+**CRITICAL**: The `X-E1` header is a per-request signature that is required for all API calls. Without it, the API returns `GoPay-1000` error.
+
+**Format:**
+```
+<hash1>:<hash2_with_embedded_data>:N:<timestamp_ms>
+```
+
+**Example:**
+```
+ea9573a051acb3100ab51177766d7fd9a76e7721fea4313432a12da4a48ecaae:f793e43e9e3a1f26afb59a2c8b660c48818f0fa3d6c497546f1de169bdffc1c8564a43784e5061440897e72001000000f8000b5ca085754718d8436e01000000c01bf0b38621f92e6b02d2362ede1d72:N:1777126222215
+```
+
+**Limitation**: The X-E1 signature is generated by the iOS/Android app using a proprietary algorithm. We cannot generate it without reverse-engineering the app's signing logic.
+
+**Workaround**: Capture X-E1 from a real device using mitmproxy and pass it to the SDK. Note that X-E1 is request-specific and expires quickly.
+
+## X-E3 Header
+
+The `X-E3` header is the MD5 hash of the request body.
+
+**For POST requests:**
+```javascript
+const xE3 = crypto.createHash('md5').update(JSON.stringify(body)).digest('hex');
+```
+
+**For GET requests:**
+```
+X-E3: d41d8cd98f00b204e9800998ecf8427e
+```
+(MD5 of empty string)
+
+## X-M1 Header
+
+The `X-M1` header contains timestamp and device info.
+
+**Format:**
+```
+3:<timestamp_ms>-<uniqueId_prefix>,12:VKEY_DISABLED,13:1001,14:<timestamp_s>
+```
+
+**Example:**
+```
+3:1777119284470-9716321,12:VKEY_DISABLED,13:1001,14:1777126222
+```
+
+Note: The order of components can vary.
+
+## Token Format
+
+Access tokens are JWE (JSON Web Encryption) tokens with the following header:
+
+```json
+{
+  "alg": "dir",
+  "cty": "JWT",
+  "enc": "A128GCM",
+  "typ": "JWT",
+  "zip": "DEF"
+}
+```
+
+Tokens are approximately 1300 characters long and are deflated before encryption.
+
+## Credentials
+
+| Parameter | Value |
+|-----------|-------|
+| client_id | `gojek:consumer:app` |
+| client_secret | `pGwQ7oi8bKqqwvid09UrjqpkMEHklb` |
+| authorizer_id | `gopay:consumer:app` |
+
+## Error Codes
+
+| Code | Description |
+|------|-------------|
+| `GoPay-1000` | Missing or invalid X-E1 signature |
+| `auth:error:user:not_found` | Phone number not registered |
+| `auth:error:invalid_otp` | Invalid OTP code |
+| `auth:error:pin_locked` | PIN locked due to too many attempts |
+
+## Migration Guide
+
+### Old Code (goid.gojekapi.com)
+
+```javascript
+// Old endpoint - returns 404
+const response = await axios.post('https://goid.gojekapi.com/v1/login/methods', body);
+```
+
+### New Code (accounts.goto-products.com)
+
+```javascript
+// New endpoint
+const auth = new AuthApi(deviceConfig);
+const response = await auth.getLoginMethods(phoneNumber, countryCode, { X_E1 });
+```
+
+## SDK Usage
 
 ```javascript
 const { AuthApi, createIOSDeviceConfig } = require('@clawdiab/gojek-auth');
 
-const auth = new AuthApi(createIOSDeviceConfig());
+// Create API instance
+const device = createIOSDeviceConfig();
+const auth = new AuthApi(device);
 
-// Check login methods
-const methods = await auth.loginMethods('81234567890');
+// Get login methods (requires X-E1 from captured traffic)
+const methods = await auth.getLoginMethods('<PHONE_NUMBER>', '+62', { X_E1: capturedXE1 });
 
-// Request OTP
-const otp = await auth.requestOTP('81234567890', methods.data.verification_id);
+// Initiate OTP
+const initiate = await auth.initiateVerification(
+  methods.data.verification_id,
+  'otp_sms',
+  '<PHONE_NUMBER>',
+  '+62',
+  'login_1fa',
+  { X_E1: capturedXE1 }
+);
 
 // Verify OTP
-const verify = await auth.verifyOTP('1234', otp.data.otp_token, methods.data.verification_id);
+const verify = await auth.verifyCode(
+  methods.data.verification_id,
+  'otp_sms',
+  { otp: '1234', otp_token: initiate.data.otp_token },
+  'login_1fa',
+  { X_E1: capturedXE1 }
+);
 
-// Get access token
-const token = await auth.exchangeToken(verify.data.auth_code, verify.data.account_id);
-console.log(token.data.access_token);
+// Get account list
+const accounts = await auth.getAccountList(verify.data.verification_token, { X_E1: capturedXE1 });
+
+// Exchange for access token
+const token = await auth.exchangeToken(
+  accounts.data['1fa_token'],
+  accounts.data.account_list[0].account_id,
+  'cvs',
+  { X_E1: capturedXE1 }
+);
+
+console.log('Access token:', token.data.access_token);
 ```
-
-## References
-
-- [Firebase App Check Documentation](https://firebase.google.com/docs/app-check)
-- [Play Integrity API](https://developer.android.com/google/play/integrity)

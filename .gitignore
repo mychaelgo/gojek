@@ -47,3 +47,13 @@ example/
 !tsconfig.json
 all_traffic*.log
 gojek_*.json
+# Sensitive files
+.env
+*.apk
+*.xapk
+*.cer
+*.pem
+__pycache__/
+package-lock.json
+package.json
+

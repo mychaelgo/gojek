@@ -4,21 +4,49 @@
  * Handles authentication via accounts.goto-products.com
  *
  * Based on captured iOS traffic from Gojek app v5.57.1
+ *
+ * LOGIN FLOWS:
+ *
+ * 1. PIN Flow (for existing users with PIN set):
+ *    POST /goto-auth/login/methods → verification_id
+ *    POST /cvs/v1/initiate (goto_pin) → challenge_id
+ *    POST /cvs/v1/verify (validation_jwt) → verification_token
+ *    POST /goto-auth/accountlist → 1fa_token
+ *    POST /goto-auth/token (grant_type: cvs) → access_token
+ *
+ * 2. OTP Flow (for users without PIN or choosing OTP):
+ *    POST /goto-auth/login/methods → verification_id
+ *    POST /cvs/v1/initiate (otp_sms/otp_wa) → otp_token
+ *    POST /cvs/v1/verify (otp code) → verification_token
+ *    POST /goto-auth/accountlist → 1fa_token
+ *    POST /goto-auth/token (grant_type: cvs) → access_token
+ *
+ * 3. SSO Flow (for trusted/already-logged-in devices):
+ *    POST /goto-auth/sso/login → auth_code
+ *    POST /goto-auth/token (grant_type: auth_code) → access_token
+ *
+ * LIMITATIONS:
+ * - X-E1 header: Per-request signature, cannot be generated without reverse-engineering iOS app
+ * - validation_jwt: RS256-signed JWT containing encrypted PIN, generated client-side
+ * - Without X-E1, API returns GoPay-1000 error
  */
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AuthApi = exports.DEFAULT_AUTHORIZER_ID = exports.DEFAULT_CLIENT_SECRET = exports.DEFAULT_CLIENT_ID = exports.BASE_PATH = void 0;
+exports.AuthApi = exports.DEFAULT_X_E2 = exports.DEFAULT_AUTHORIZER_ID = exports.DEFAULT_CLIENT_SECRET = exports.DEFAULT_CLIENT_ID = exports.BASE_PATH = void 0;
 exports.createIOSDeviceConfig = createIOSDeviceConfig;
 exports.createAndroidDeviceConfig = createAndroidDeviceConfig;
 const axios_1 = __importDefault(require("axios"));
+const crypto_1 = __importDefault(require("crypto"));
 // Base URL for authentication
 exports.BASE_PATH = 'https://accounts.goto-products.com';
 // Default credentials
 exports.DEFAULT_CLIENT_ID = 'gojek:consumer:app';
 exports.DEFAULT_CLIENT_SECRET = 'pGwQ7oi8bKqqwvid09UrjqpkMEHklb';
 exports.DEFAULT_AUTHORIZER_ID = 'gopay:consumer:app';
+// Static device fingerprint (X-E2) - captured from iOS device
+exports.DEFAULT_X_E2 = 'C3948F5848C29AB28455A1BFA32A8';
 /**
  * Create default device config for iOS
  */
@@ -35,11 +63,12 @@ function createIOSDeviceConfig() {
         appVersion: '5.57.1',
         deviceOs: 'iOS, 26.3.1',
         phoneMake: 'Apple',
-        phoneModel: 'iPhone',
+        phoneModel: 'Apple, iPhone 17 Pro Max',
         platform: 'iOS',
         pushTokenType: 'APN',
         uniqueId: generateUUID(),
         sessionId: generateUUID(),
+        xE2: exports.DEFAULT_X_E2,
     };
 }
 /**
@@ -64,22 +93,52 @@ function createAndroidDeviceConfig() {
 // ==================== Auth API Class ====================
 /**
  * Gojek Authentication API
+ *
+ * IMPORTANT: Most endpoints require X-E1 signature header which is generated
+ * by the iOS/Android app using a proprietary algorithm. Without valid X-E1,
+ * the API returns "GoPay-1000" error.
+ *
+ * Workaround: Capture X-E1 from a real device using mitmproxy and pass it
+ * via the signatureHeaders parameter. Note that X-E1 is request-specific
+ * and expires quickly.
  */
 class AuthApi {
     constructor(deviceConfig, clientId = exports.DEFAULT_CLIENT_ID, clientSecret = exports.DEFAULT_CLIENT_SECRET, basePath = exports.BASE_PATH) {
         this.deviceConfig = deviceConfig || createIOSDeviceConfig();
         this.clientId = clientId;
         this.clientSecret = clientSecret;
+        this.sessionTimestamp = Date.now();
         this.axios = axios_1.default.create({
             baseURL: basePath,
             timeout: 30000,
         });
     }
     /**
-     * Get default headers for all requests
+     * Generate X-M1 header value
+     * Format: 3:<sessionTs>-<uniqueId>,12:VKEY_DISABLED,13:1001,14:<currentTs>
+     * Note: Order of components can vary
+     */
+    generateXM1() {
+        const now = Math.floor(Date.now() / 1000);
+        const uniqueIdShort = this.deviceConfig.uniqueId.split('-')[0];
+        return `13:1001,14:${now},3:${this.sessionTimestamp}-${uniqueIdShort},12:VKEY_DISABLED`;
+    }
+    /**
+     * Calculate X-E3 (MD5 of request body)
+     * For GET requests, use MD5 of empty string: d41d8cd98f00b204e9800998ecf8427e
+     */
+    calculateXE3(body) {
+        if (!body) {
+            return 'd41d8cd98f00b204e9800998ecf8427e';
+        }
+        const bodyStr = JSON.stringify(body);
+        return crypto_1.default.createHash('md5').update(bodyStr).digest('hex');
+    }
+    /**
+     * Get default headers for auth requests
      */
     getDefaultHeaders() {
-        return {
+        const headers = {
             'X-AppId': this.deviceConfig.appId,
             'X-AppVersion': this.deviceConfig.appVersion,
             'X-DeviceOS': this.deviceConfig.deviceOs,
@@ -90,145 +149,189 @@ class AuthApi {
             'X-UniqueId': this.deviceConfig.uniqueId,
             'X-Session-ID': this.deviceConfig.sessionId,
             'X-User-Type': 'customer',
-            'Content-Type': 'application/json',
+            'X-Updater': '1',
+            'X-M1': this.generateXM1(),
+            'X-E2': this.deviceConfig.xE2 || exports.DEFAULT_X_E2,
+            'Gojek-Country-Code': 'ID',
+            'Gojek-Timezone': 'Asia/Jakarta',
+            'X-User-Locale': 'en_ID',
+            'Accept-Language': 'en-ID',
+            'X-AuthSDK-Version': '3.16.1',
+            'X-CVSDK-Version': '1.0.83',
         };
+        if (this.deviceConfig.deviceToken) {
+            headers['X-DeviceToken'] = this.deviceConfig.deviceToken;
+        }
+        return headers;
     }
     /**
-     * Merge headers with defaults
+     * Step 1: Get available login methods for a phone number
+     * Returns verification_id and available methods (goto_pin, otp_sms, otp_wa, otp_email)
      */
-    mergeHeaders(extra) {
-        return {
+    async getLoginMethods(phoneNumber, countryCode = '+62', signatureHeaders) {
+        const body = {
+            phone_number: phoneNumber,
+            email: '',
+            client_id: this.clientId,
+            country_code: countryCode,
+            client_secret: this.clientSecret,
+        };
+        const headers = {
             ...this.getDefaultHeaders(),
-            ...extra,
+            'Content-Type': 'application/json',
+            'X-E3': this.calculateXE3(body),
         };
+        if (signatureHeaders === null || signatureHeaders === void 0 ? void 0 : signatureHeaders.X_E1) {
+            headers['X-E1'] = signatureHeaders.X_E1;
+        }
+        const response = await this.axios.post('/goto-auth/login/methods', body, { headers });
+        return response.data;
     }
     /**
-     * SSO Login - Device-based authentication
-     * Returns list of accounts registered on this device and an auth_code
+     * Step 2: Initiate verification (PIN or OTP)
+     * For PIN: verification_method = 'goto_pin', flow = 'login_1fa'
+     * For OTP: verification_method = 'otp_sms' or 'otp_wa', flow = 'login_1fa'
      */
-    async ssoLogin() {
-        const request = {
+    async initiateVerification(verificationId, verificationMethod, phoneNumber, countryCode = '+62', flow = 'login_1fa', signatureHeaders) {
+        const body = {
+            verification_method: verificationMethod,
+            is_multiple_method: true,
+            phone_number: phoneNumber,
+            client_secret: this.clientSecret,
+            verification_id: verificationId,
+            flow: flow,
+            country_code: countryCode,
+            client_id: this.clientId,
+        };
+        const headers = {
+            ...this.getDefaultHeaders(),
+            'Content-Type': 'application/json',
+            'X-E3': this.calculateXE3(body),
+        };
+        if (signatureHeaders === null || signatureHeaders === void 0 ? void 0 : signatureHeaders.X_E1) {
+            headers['X-E1'] = signatureHeaders.X_E1;
+        }
+        const response = await this.axios.post('/cvs/v1/initiate', body, { headers });
+        return response.data;
+    }
+    /**
+     * Step 3: Verify PIN or OTP
+     *
+     * For PIN: data = { challenge_id, validation_jwt }
+     *   - validation_jwt is an RS256-signed JWT generated client-side by the app
+     *   - We cannot generate this without the app's private key
+     *
+     * For OTP: data = { otp, otp_token }
+     *   - otp is the 4-digit code received via SMS/WhatsApp
+     *   - otp_token is from initiateVerification response
+     */
+    async verifyCode(verificationId, verificationMethod, data, flow = 'login_1fa', signatureHeaders) {
+        const body = {
+            flow: flow,
+            client_id: this.clientId,
+            verification_id: verificationId,
+            client_secret: this.clientSecret,
+            verification_method: verificationMethod,
+            data: data,
+        };
+        const headers = {
+            ...this.getDefaultHeaders(),
+            'Content-Type': 'application/json',
+            'X-E3': this.calculateXE3(body),
+        };
+        if (signatureHeaders === null || signatureHeaders === void 0 ? void 0 : signatureHeaders.X_E1) {
+            headers['X-E1'] = signatureHeaders.X_E1;
+        }
+        const response = await this.axios.post('/cvs/v1/verify', body, { headers });
+        return response.data;
+    }
+    /**
+     * Step 4: Get account list with verification token
+     * Returns 1fa_token needed for final token exchange
+     */
+    async getAccountList(verificationToken, signatureHeaders) {
+        const body = {
+            client_secret: this.clientSecret,
+            client_id: this.clientId,
+        };
+        const headers = {
+            ...this.getDefaultHeaders(),
+            'Content-Type': 'application/json',
+            'X-E3': this.calculateXE3(body),
+            'Verification-Token': `Bearer ${verificationToken}`,
+        };
+        if (signatureHeaders === null || signatureHeaders === void 0 ? void 0 : signatureHeaders.X_E1) {
+            headers['X-E1'] = signatureHeaders.X_E1;
+        }
+        const response = await this.axios.post('/goto-auth/accountlist', body, { headers });
+        return response.data;
+    }
+    /**
+     * Step 5: Exchange verification token for access token
+     * grant_type: 'cvs' for PIN/OTP flow, 'auth_code' for SSO flow
+     */
+    async exchangeToken(token, accountId, grantType = 'cvs', signatureHeaders) {
+        const body = {
+            token: token,
+            grant_type: grantType,
+            client_id: this.clientId,
+            account_id: accountId,
+            client_secret: this.clientSecret,
+        };
+        const headers = {
+            ...this.getDefaultHeaders(),
+            'Content-Type': 'application/json',
+            'X-E3': this.calculateXE3(body),
+        };
+        if (signatureHeaders === null || signatureHeaders === void 0 ? void 0 : signatureHeaders.X_E1) {
+            headers['X-E1'] = signatureHeaders.X_E1;
+        }
+        const response = await this.axios.post('/goto-auth/token', body, { headers });
+        return response.data;
+    }
+    /**
+     * SSO Login - Device-based authentication for trusted devices
+     * Returns list of accounts registered on this device and an auth_code
+     * NOTE: Only works on devices that have been previously logged in
+     */
+    async ssoLogin(signatureHeaders) {
+        const body = {
             host_device_id: this.deviceConfig.uniqueId,
             authorizer_id: exports.DEFAULT_AUTHORIZER_ID,
             client_secret: this.clientSecret,
             client_device_id: this.deviceConfig.uniqueId,
             sha_key: this.deviceConfig.appId,
         };
-        const response = await this.axios.post('/goto-auth/sso/login', request, { headers: this.mergeHeaders() });
-        return response.data;
-    }
-    /**
-     * Login Methods - Check if phone number is registered
-     * Returns available verification methods (otp_sms, otp_wa)
-     */
-    async loginMethods(phoneNumber, countryCode = '+62') {
-        const request = {
-            email: '',
-            client_id: this.clientId,
-            country_code: countryCode,
-            client_secret: this.clientSecret,
-            phone_number: phoneNumber,
+        const headers = {
+            ...this.getDefaultHeaders(),
+            'Content-Type': 'application/json',
+            'X-E3': this.calculateXE3(body),
         };
-        const response = await this.axios.post('/goto-auth/login/methods', request, { headers: this.mergeHeaders() });
-        return response.data;
-    }
-    /**
-     * CVS Initiate - Request OTP via SMS or WhatsApp
-     */
-    async requestOTP(phoneNumber, verificationId, method = 'otp_sms', countryCode = '+62', flow = 'login') {
-        const request = {
-            flow,
-            client_id: this.clientId,
-            verification_id: verificationId,
-            verification_method: method,
-            country_code: countryCode,
-            phone_number: phoneNumber,
-            client_secret: this.clientSecret,
-        };
-        const response = await this.axios.post('/cvs/v1/initiate', request, { headers: this.mergeHeaders() });
-        return response.data;
-    }
-    /**
-     * CVS Verify - Submit OTP code
-     */
-    async verifyOTP(otp, otpToken, verificationId) {
-        const request = {
-            client_id: this.clientId,
-            verification_id: verificationId,
-            otp_token: otpToken,
-            otp,
-            client_secret: this.clientSecret,
-        };
-        const response = await this.axios.post('/cvs/v1/verify', request, { headers: this.mergeHeaders() });
-        return response.data;
-    }
-    /**
-     * Token Exchange - Exchange auth_code for access_token
-     */
-    async exchangeToken(authCode, accountId) {
-        const request = {
-            client_id: this.clientId,
-            account_id: accountId,
-            client_secret: this.clientSecret,
-            grant_type: 'auth_code',
-            token: authCode,
-        };
-        const response = await this.axios.post('/goto-auth/token', request, { headers: this.mergeHeaders() });
-        return response.data;
-    }
-    /**
-     * Refresh Token - Get new access token using refresh token
-     */
-    async refreshToken(refreshToken) {
-        const request = {
-            client_id: this.clientId,
-            client_secret: this.clientSecret,
-            grant_type: 'refresh_token',
-            refresh_token: refreshToken,
-        };
-        const response = await this.axios.post('/goto-auth/token', request, { headers: this.mergeHeaders() });
+        if (signatureHeaders === null || signatureHeaders === void 0 ? void 0 : signatureHeaders.X_E1) {
+            headers['X-E1'] = signatureHeaders.X_E1;
+        }
+        const response = await this.axios.post('/goto-auth/sso/login', body, { headers });
         return response.data;
     }
     /**
      * Logout - Invalidate current session
      */
-    async logout(accessToken) {
-        const headers = this.mergeHeaders(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {});
+    async logout(accessToken, signatureHeaders) {
+        const headers = {
+            ...this.getDefaultHeaders(),
+            'Authorization': `Bearer ${accessToken}`,
+            'X-E3': 'd41d8cd98f00b204e9800998ecf8427e',
+        };
+        if (signatureHeaders === null || signatureHeaders === void 0 ? void 0 : signatureHeaders.X_E1) {
+            headers['X-E1'] = signatureHeaders.X_E1;
+        }
         await this.axios.delete('/goto-auth/token', { headers });
     }
     /**
-     * Full login flow - Request OTP, verify OTP, get access token
+     * Get device config (for debugging)
      */
-    async login(phoneNumber, otpCallback) {
-        var _a, _b, _c, _d;
-        // Step 1: Check login methods
-        const methodsResponse = await this.loginMethods(phoneNumber);
-        if (!methodsResponse.success || !methodsResponse.data) {
-            throw new Error(((_b = (_a = methodsResponse.errors) === null || _a === void 0 ? void 0 : _a[0]) === null || _b === void 0 ? void 0 : _b.message) || 'Failed to get login methods');
-        }
-        const { methods, verification_id } = methodsResponse.data;
-        // Step 2: Let user choose method and get OTP
-        const otp = await otpCallback(methods, verification_id);
-        // Step 3: Request OTP
-        const initiateResponse = await this.requestOTP(phoneNumber, verification_id, methods.includes('otp_sms') ? 'otp_sms' : methods[0]);
-        if (!initiateResponse.success) {
-            throw new Error('Failed to request OTP');
-        }
-        // Step 4: Verify OTP
-        const verifyResponse = await this.verifyOTP(otp, initiateResponse.data.otp_token, verification_id);
-        if (!verifyResponse.success || !verifyResponse.data) {
-            throw new Error(((_d = (_c = verifyResponse.errors) === null || _c === void 0 ? void 0 : _c[0]) === null || _d === void 0 ? void 0 : _d.message) || 'OTP verification failed');
-        }
-        // Step 5: Exchange auth code for access token
-        const tokenResponse = await this.exchangeToken(verifyResponse.data.auth_code, verifyResponse.data.account_id);
-        if (!tokenResponse.success || !tokenResponse.data) {
-            throw new Error('Failed to exchange token');
-        }
-        return {
-            accessToken: tokenResponse.data.access_token,
-            refreshToken: tokenResponse.data.refresh_token,
-            accountId: verifyResponse.data.account_id,
-        };
+    getDeviceConfig() {
+        return { ...this.deviceConfig };
     }
 }
 exports.AuthApi = AuthApi;
