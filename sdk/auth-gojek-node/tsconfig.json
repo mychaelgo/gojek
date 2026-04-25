@@ -5,7 +5,6 @@
     "lib": ["ES2018"],
     "declaration": true,
     "strict": true,
-    "noImplicitAny": false,
     "outDir": "./dist",
     "rootDir": "./src",
     "esModuleInterop": true,
