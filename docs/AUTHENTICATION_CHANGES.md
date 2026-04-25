@@ -284,7 +284,7 @@ All requests require these headers:
 | Header | Description | Example |
 |--------|-------------|---------|
 | X-AppId | App bundle ID | `com.go-jek.ios` |
-| X-AppVersion | App version | `5.57.1` |
+| X-AppVersion | App version | `5.57.2` |
 | X-DeviceOS | OS version | `iOS, 26.3.1` |
 | X-PhoneMake | Device manufacturer | `Apple` |
 | X-PhoneModel | Device model | `Apple, iPhone 17 Pro Max` |

@@ -1,5 +1,5 @@
 {
-  "name": "@clawdiab/gojek-auth",
+  "name": "@mychaelgo/gojek-auth",
   "version": "1.0.0",
   "description": "Gojek Authentication SDK for accounts.goto-products.com",
   "main": "dist/index.js",
@@ -9,7 +9,7 @@
     "prepare": "npm run build"
   },
   "dependencies": {
-    "axios": "^1.6.0"
+    "axios": "^1.7.2"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

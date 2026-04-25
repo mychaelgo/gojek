@@ -1,6 +1,6 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '../../../.env') });
 const crypto = require('crypto');
-const { CustomerApi } = require('../../../sdk/api-gojek-node/dist');
+const { CustomerApi, Configuration } = require('../../../sdk/api-gojek-node/dist');
 
 // Read configuration from environment variables
 const config = {
@@ -17,12 +17,11 @@ const config = {
 
 if (!config.accessToken) {
     console.error('Error: GOJEK_ACCESS_TOKEN is required. Set it in .env file.');
-    console.error('Obtain it by completing the OTP login flow (see examples/node/goid/goid.js)');
+    console.error('Obtain it by completing the OTP login flow (see examples/node/goid/auth.js)');
     process.exit(1);
 }
 
-const customerAPI = new CustomerApi();
-customerAPI.accessToken = config.accessToken;
+const customerAPI = new CustomerApi(new Configuration({ accessToken: config.accessToken }));
 
 const defaultHeaders = {
     xAppid: config.appId,

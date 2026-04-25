@@ -16,10 +16,22 @@
  *   PHONE_NUMBER=<PHONE_NUMBER> node auth.js
  */
 
+require('dotenv').config({ path: require('path').resolve(__dirname, '../../../.env') });
 const { AuthApi, createIOSDeviceConfig } = require('../../../sdk/auth-gojek-node/dist/index.js');
 
-const PHONE_NUMBER = process.env.PHONE_NUMBER || '<PHONE_NUMBER>';
-const COUNTRY_CODE = process.env.COUNTRY_CODE || '+62';
+const PHONE_NUMBER = process.env.GOJEK_PHONE_NUMBER;
+const COUNTRY_CODE = process.env.GOJEK_COUNTRY_CODE || '+62';
+const CLIENT_ID = process.env.GOJEK_CLIENT_ID || 'gojek:consumer:app';
+const CLIENT_SECRET = process.env.GOJEK_CLIENT_SECRET;
+
+if (!PHONE_NUMBER) {
+  console.error('Error: GOJEK_PHONE_NUMBER is required. Set it in .env file.');
+  process.exit(1);
+}
+if (!CLIENT_SECRET) {
+  console.error('Error: GOJEK_CLIENT_SECRET is required. Obtain it by decompiling the Gojek APK.');
+  process.exit(1);
+}
 
 // X-E1 captured from mitmproxy — replace with fresh values from your device
 // These expire quickly and are per-request, so you need to capture them fresh
@@ -27,7 +39,7 @@ const CAPTURED_X_E1 = process.env.X_E1 || '';
 
 async function loginWithOTP() {
   const device = createIOSDeviceConfig();
-  const auth = new AuthApi(device);
+  const auth = new AuthApi(device, CLIENT_ID, CLIENT_SECRET);
 
   console.log('=== Gojek OTP Login Flow ===\n');
   console.log(`Phone: +${COUNTRY_CODE}${PHONE_NUMBER}`);
@@ -125,7 +137,7 @@ async function loginWithOTP() {
 
 async function loginWithSSO() {
   const device = createIOSDeviceConfig();
-  const auth = new AuthApi(device);
+  const auth = new AuthApi(device, CLIENT_ID, CLIENT_SECRET);
 
   console.log('=== Gojek SSO Login Flow (trusted device) ===\n');
 

@@ -31,15 +31,14 @@
  */
 
 import axios, { AxiosInstance } from 'axios';
-import crypto from 'crypto';
+import * as crypto from 'crypto';
 
 // Base URL for authentication
 export const BASE_PATH = 'https://accounts.goto-products.com';
 
-// Default credentials
+// Default public identifiers. Do not hardcode or export client secrets;
+// callers must provide clientSecret from secure configuration (e.g. .env).
 export const DEFAULT_CLIENT_ID = 'gojek:consumer:app';
-export const DEFAULT_CLIENT_SECRET = 'pGwQ7oi8bKqqwvid09UrjqpkMEHklb';
-export const DEFAULT_AUTHORIZER_ID = 'gopay:consumer:app';
 
 // Static device fingerprint (X-E2) - captured from iOS device
 export const DEFAULT_X_E2 = 'C3948F5848C29AB28455A1BFA32A8';
@@ -65,17 +64,11 @@ export interface DeviceConfig {
  * Create default device config for iOS
  */
 export function createIOSDeviceConfig(): DeviceConfig {
-  const generateUUID = () => {
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-      const r = Math.random() * 16 | 0;
-      const v = c === 'x' ? r : (r & 0x3 | 0x8);
-      return v.toString(16);
-    }).toUpperCase();
-  };
+  const generateUUID = () => crypto.randomUUID().toUpperCase();
 
   return {
     appId: 'com.go-jek.ios',
-    appVersion: '5.57.1',
+    appVersion: '5.57.2',
     deviceOs: 'iOS, 26.3.1',
     phoneMake: 'Apple',
     phoneModel: 'Apple, iPhone 17 Pro Max',
@@ -91,11 +84,7 @@ export function createIOSDeviceConfig(): DeviceConfig {
  * Create default device config for Android
  */
 export function createAndroidDeviceConfig(): DeviceConfig {
-  const generateHexId = () => {
-    return Array.from({ length: 16 }, () => 
-      Math.floor(Math.random() * 16).toString(16)
-    ).join('').toUpperCase();
-  };
+  const generateHexId = () => crypto.randomBytes(8).toString('hex').toUpperCase();
 
   return {
     appId: 'com.gojek.app',
@@ -221,7 +210,7 @@ export class AuthApi {
   constructor(
     deviceConfig?: DeviceConfig,
     clientId: string = DEFAULT_CLIENT_ID,
-    clientSecret: string = DEFAULT_CLIENT_SECRET,
+    clientSecret: string = '',
     basePath: string = BASE_PATH
   ) {
     this.deviceConfig = deviceConfig || createIOSDeviceConfig();
@@ -494,7 +483,7 @@ export class AuthApi {
   async ssoLogin(signatureHeaders?: { X_E1: string }): Promise<SSOLoginResponse> {
     const body = {
       host_device_id: this.deviceConfig.uniqueId,
-      authorizer_id: DEFAULT_AUTHORIZER_ID,
+      authorizer_id: 'gopay:consumer:app',
       client_secret: this.clientSecret,
       client_device_id: this.deviceConfig.uniqueId,
       sha_key: this.deviceConfig.appId,

@@ -50,7 +50,7 @@ grep -r "pGwQ7oi8bKqqwvid09UrjqpkMEHklb" output/  # old secret, find the new one
 ### 3. Authentication Flow
 
 1. Set `GOJEK_CLIENT_SECRET` and `GOJEK_PHONE_NUMBER` in `.env`
-2. Run `node examples/node/goid/goid.js` to request OTP
+2. Run `node examples/node/goid/auth.js` to request OTP
 3. Enter the OTP received via WhatsApp/SMS to generate tokens
 4. Set `GOJEK_ACCESS_TOKEN` in `.env` with the received `access_token`
 5. Now you can use the API and GoPay examples
@@ -78,11 +78,13 @@ After setup complete, now you install any package you want.
 npm install @mychaelgo/goid-gojek
 npm install @mychaelgo/gopay-gojek
 npm install @mychaelgo/api-gojek
+npm install @mychaelgo/gojek-auth
 ```
 
-You also need `dotenv` for the examples:
+You also need `dotenv` for the examples. If you are running them from the repository root, initialize a Node project first:
 
 ```bash
+npm init -y
 npm install dotenv
 ```
 

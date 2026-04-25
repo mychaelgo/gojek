@@ -155,7 +155,7 @@ The iOS app uses a different authentication flow than Android. Key differences:
 
 ### Device Headers
 - `X-AppId: com.go-jek.ios`
-- `X-AppVersion: 5.57.1`
+- `X-AppVersion: 5.57.2`
 - `X-DeviceOS: iOS, 26.3.1`
 - `X-PhoneMake: Apple`
 - `X-PhoneModel: Apple, iPhone 17 Pro Max`

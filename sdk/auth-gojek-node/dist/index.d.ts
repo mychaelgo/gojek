@@ -31,8 +31,6 @@
  */
 export declare const BASE_PATH = "https://accounts.goto-products.com";
 export declare const DEFAULT_CLIENT_ID = "gojek:consumer:app";
-export declare const DEFAULT_CLIENT_SECRET = "pGwQ7oi8bKqqwvid09UrjqpkMEHklb";
-export declare const DEFAULT_AUTHORIZER_ID = "gopay:consumer:app";
 export declare const DEFAULT_X_E2 = "C3948F5848C29AB28455A1BFA32A8";
 /**
  * Device configuration for API requests

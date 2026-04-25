@@ -30,37 +30,63 @@
  * - validation_jwt: RS256-signed JWT containing encrypted PIN, generated client-side
  * - Without X-E1, API returns GoPay-1000 error
  */
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AuthApi = exports.DEFAULT_X_E2 = exports.DEFAULT_AUTHORIZER_ID = exports.DEFAULT_CLIENT_SECRET = exports.DEFAULT_CLIENT_ID = exports.BASE_PATH = void 0;
+exports.AuthApi = exports.DEFAULT_X_E2 = exports.DEFAULT_CLIENT_ID = exports.BASE_PATH = void 0;
 exports.createIOSDeviceConfig = createIOSDeviceConfig;
 exports.createAndroidDeviceConfig = createAndroidDeviceConfig;
 const axios_1 = __importDefault(require("axios"));
-const crypto_1 = __importDefault(require("crypto"));
+const crypto = __importStar(require("crypto"));
 // Base URL for authentication
 exports.BASE_PATH = 'https://accounts.goto-products.com';
-// Default credentials
+// Default public identifiers. Do not hardcode or export client secrets;
+// callers must provide clientSecret from secure configuration (e.g. .env).
 exports.DEFAULT_CLIENT_ID = 'gojek:consumer:app';
-exports.DEFAULT_CLIENT_SECRET = 'pGwQ7oi8bKqqwvid09UrjqpkMEHklb';
-exports.DEFAULT_AUTHORIZER_ID = 'gopay:consumer:app';
 // Static device fingerprint (X-E2) - captured from iOS device
 exports.DEFAULT_X_E2 = 'C3948F5848C29AB28455A1BFA32A8';
 /**
  * Create default device config for iOS
  */
 function createIOSDeviceConfig() {
-    const generateUUID = () => {
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-            const r = Math.random() * 16 | 0;
-            const v = c === 'x' ? r : (r & 0x3 | 0x8);
-            return v.toString(16);
-        }).toUpperCase();
-    };
+    const generateUUID = () => crypto.randomUUID().toUpperCase();
     return {
         appId: 'com.go-jek.ios',
-        appVersion: '5.57.1',
+        appVersion: '5.57.2',
         deviceOs: 'iOS, 26.3.1',
         phoneMake: 'Apple',
         phoneModel: 'Apple, iPhone 17 Pro Max',
@@ -75,9 +101,7 @@ function createIOSDeviceConfig() {
  * Create default device config for Android
  */
 function createAndroidDeviceConfig() {
-    const generateHexId = () => {
-        return Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('').toUpperCase();
-    };
+    const generateHexId = () => crypto.randomBytes(8).toString('hex').toUpperCase();
     return {
         appId: 'com.gojek.app',
         appVersion: '5.57.2',
@@ -103,7 +127,7 @@ function createAndroidDeviceConfig() {
  * and expires quickly.
  */
 class AuthApi {
-    constructor(deviceConfig, clientId = exports.DEFAULT_CLIENT_ID, clientSecret = exports.DEFAULT_CLIENT_SECRET, basePath = exports.BASE_PATH) {
+    constructor(deviceConfig, clientId = exports.DEFAULT_CLIENT_ID, clientSecret = '', basePath = exports.BASE_PATH) {
         this.deviceConfig = deviceConfig || createIOSDeviceConfig();
         this.clientId = clientId;
         this.clientSecret = clientSecret;
@@ -132,7 +156,7 @@ class AuthApi {
             return 'd41d8cd98f00b204e9800998ecf8427e';
         }
         const bodyStr = JSON.stringify(body);
-        return crypto_1.default.createHash('md5').update(bodyStr).digest('hex');
+        return crypto.createHash('md5').update(bodyStr).digest('hex');
     }
     /**
      * Get default headers for auth requests
@@ -297,7 +321,7 @@ class AuthApi {
     async ssoLogin(signatureHeaders) {
         const body = {
             host_device_id: this.deviceConfig.uniqueId,
-            authorizer_id: exports.DEFAULT_AUTHORIZER_ID,
+            authorizer_id: 'gopay:consumer:app',
             client_secret: this.clientSecret,
             client_device_id: this.deviceConfig.uniqueId,
             sha_key: this.deviceConfig.appId,
