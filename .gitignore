@@ -39,3 +39,11 @@ jspm_packages
 example/
 
 .idea/
+
+# Captured traffic and tokens (PII)
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+all_traffic*.log
+gojek_*.json

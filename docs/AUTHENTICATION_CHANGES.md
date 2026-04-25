@@ -2,91 +2,163 @@
 
 ## Summary
 
-As of Gojek app version 5.x, the Gojek API has implemented Firebase App Check as a mandatory security layer. This breaks the unofficial API library as it requires device attestation tokens that can only be generated from a real Android device with Google Play Services.
+As of Gojek app version 5.x, the authentication system has been migrated from `goid.gojekapi.com` to `accounts.goto-products.com`. The old endpoints return 404.
 
-## Technical Details
+## Key Findings
+
+### iOS vs Android
+
+| Feature | iOS | Android |
+|---------|-----|---------|
+| Firebase App Check | **NOT required** | Required |
+| Auth domain | `accounts.goto-products.com` | `accounts.goto-products.com` |
+| Certificate pinning | No (mitmproxy works) | Yes (blocks mitmproxy) |
+| Signature headers (X-E1/E2/E3/M1) | Required for API calls | Required for API calls |
 
 ### What Changed
 
-1. **Firebase App Check Integration**
-   - New header required: `x-firebase-appcheck`
-   - Token must be obtained via Firebase App Check SDK
-   - Requires either Play Integrity API or reCAPTCHA Enterprise
+1. **Authentication domain migrated**
+   - Old: `goid.gojekapi.com/goid/login/request` → Returns 404
+   - New: `accounts.goto-products.com/goto-auth/*`
 
-2. **Play Integrity API**
-   - Device attestation required for API calls
-   - Can only be generated on real Android devices
-   - Verifies device integrity and app authenticity
+2. **New login flow** (via `accounts.goto-products.com`)
+   - `POST /goto-auth/login/methods` — Check phone number, get verification methods
+   - `POST /cvs/v1/initiate` — Request OTP (SMS or WhatsApp)
+   - `POST /cvs/v1/verify` — Submit OTP code
+   - `POST /goto-auth/token` — Exchange auth code for access/refresh tokens
 
-3. **Version Requirements**
-   - App versions < 4.90: Rejected with "update required" error
-   - App versions >= 4.90: Require Firebase App Check token
-   - Current latest: 5.57.2
+3. **SSO Login** (device-based, no OTP needed if device is registered)
+   - `POST /goto-auth/sso/login` — Returns account list + auth_code
+   - `POST /goto-auth/token` — Exchange auth_code for tokens
 
-### API Response Codes
+4. **GoPay PIN verification** (via `customer.gopayapi.com`)
+   - `GET /api/v2/challenges/{id}/pin-page/nb` — Get PIN challenge
+   - `POST /api/v1/users/pin/tokens/nb` — Submit PIN
 
-| Version | Response Code | Message |
-|---------|--------------|---------|
-| < 4.90 | `goid:error:ratelimited:device` | "Update required" |
-| >= 4.90 | `GoPay-1000` | "Internal server error" (missing App Check) |
+5. **Signature headers required for API calls**
+   - `X-E1` — Per-request signature tied to URL path (cannot be reused across endpoints)
+   - `X-E2` — Static device fingerprint
+   - `X-E3` — MD5 hash of request body (GET requests: `d41d8cd98f00b204e9800998ecf8427e`)
+   - `X-M1` — Key-value pairs with timestamp
 
-### Required Headers (v5.x)
+### Authentication Flow
 
 ```
-x-appversion: 5.57.2
-x-appid: com.gojek.app
-x-deviceos: Android,14
-x-user-type: customer
-x-phonemake: Samsung
-x-phonemodel: SM-G998B
-x-pushtokentype: FCM
-x-platform: Android
-x-uniqueid: <device-unique-id>
-X-DeviceToken: <fcm-push-token>
-X-Device-ID: <device-id>
-x-firebase-appcheck: <firebase-app-check-token>  <-- NEW, REQUIRED
+┌─────────────────────────────────────────────────────────────┐
+│                    Login Flow (New User)                      │
+├─────────────────────────────────────────────────────────────┤
+│                                                               │
+│  1. POST /goto-auth/login/methods                            │
+│     Body: { phone_number, client_id, client_secret }         │
+│     Response: { methods: ["otp_sms", "otp_wa"],              │
+│                verification_id }                              │
+│                                                               │
+│  2. POST /cvs/v1/initiate                                    │
+│     Body: { verification_id, verification_method,             │
+│             phone_number, client_id, client_secret }          │
+│     Response: { otp_token, otp_length }                      │
+│                                                               │
+│  3. POST /cvs/v1/verify                                      │
+│     Body: { verification_id, otp_token, otp,                 │
+│             client_id, client_secret }                        │
+│     Response: { auth_code, account_id }                      │
+│                                                               │
+│  4. POST /goto-auth/token                                    │
+│     Body: { account_id, token: auth_code,                    │
+│             grant_type: "auth_code",                          │
+│             client_id, client_secret }                        │
+│     Response: { access_token, refresh_token }                │
+│                                                               │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│                SSO Flow (Registered Device)                   │
+├─────────────────────────────────────────────────────────────┤
+│                                                               │
+│  1. POST /goto-auth/sso/login                                │
+│     Body: { host_device_id, client_device_id,                │
+│             authorizer_id: "gopay:consumer:app",              │
+│             client_secret, sha_key }                          │
+│     Response: { account_list, auth_code }                    │
+│                                                               │
+│  2. POST /goto-auth/token                                    │
+│     Body: { account_id, token: auth_code,                    │
+│             grant_type: "auth_code",                          │
+│             client_id, client_secret }                        │
+│     Response: { access_token, refresh_token }                │
+│                                                               │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### Firebase App Check Token Generation
+### Required Headers
 
-The token must be obtained through one of these methods:
+#### For Authentication Endpoints (`accounts.goto-products.com`)
+```
+X-AppId: com.go-jek.ios
+X-AppVersion: 5.57.1
+X-DeviceOS: iOS, 26.3.1
+X-PhoneMake: Apple
+X-PhoneModel: iPhone
+X-Platform: iOS
+X-PushTokenType: APN
+X-UniqueId: <device-uuid>
+X-Session-ID: <session-uuid>
+X-User-Type: customer
+Content-Type: application/json
+```
 
-1. **Play Integrity API** (recommended for Android)
-   ```
-   POST https://firebaseappcheck.googleapis.com/v1/projects/{project}/apps/{app}:exchangePlayIntegrityToken
-   ```
+#### For API Endpoints (`api.gojekapi.com`, `customer.gopayapi.com`)
+All of the above, plus:
+```
+Authorization: Bearer <access_token>
+X-E1: <per-request-signature>
+X-E2: <device-fingerprint>
+X-E3: <md5-of-request-body>
+X-M1: <key-value-pairs-with-timestamp>
+```
 
-2. **reCAPTCHA Enterprise** (for web)
-   ```
-   POST https://firebaseappcheck.googleapis.com/v1/projects/{project}/apps/{app}:exchangeRecaptchaEnterpriseToken
-   ```
+### Token Format
 
-Both require:
-- Firebase project ID (Gojek's internal project)
-- Firebase app ID
-- API key (embedded in APK)
+Tokens are JWE (JSON Web Encryption):
+- 5 parts separated by dots
+- Header: `{"alg":"dir","cty":"JWT","enc":"A128GCM","typ":"JWT","zip":"DEF"}`
+- ~1300 characters
 
-## Impact on This Library
+### Credentials
 
-The library **cannot function** without:
-1. A real Android device with Google Play Services
-2. Or a valid Firebase App Check token from another source
-3. Or Gojek providing an official API
-
-## Possible Solutions
-
-1. **Use a real Android device** - Run the library on-device where Firebase App Check can generate valid tokens
-2. **Reverse engineer the token generation** - Extremely difficult, requires extracting Firebase config and potentially violating ToS
-3. **Wait for official API** - Gojek may provide official API access in the future
-4. **Use older app version** - Not viable as old versions are blocked
-
-## Credentials Still Valid
-
-The following credentials extracted from APK v5.57.2 remain unchanged:
 - `client_id`: `gojek:consumer:app`
 - `client_secret`: `pGwQ7oi8bKqqwvid09UrjqpkMEHklb`
+- `authorizer_id`: `gopay:consumer:app` (for SSO login)
 
-These are correct but insufficient without the App Check token.
+### Deprecated Endpoints
+
+| Old Endpoint | Status | Replacement |
+|-------------|--------|-------------|
+| `goid.gojekapi.com/goid/login/request` | 404 | `accounts.goto-products.com/goto-auth/login/methods` + `/cvs/v1/initiate` |
+| `goid.gojekapi.com/goid/token` | 404 | `accounts.goto-products.com/goto-auth/token` |
+
+## SDK Changes
+
+The new `auth-gojek-node` SDK replaces `goid-gojek-node` for authentication:
+
+```javascript
+const { AuthApi, createIOSDeviceConfig } = require('@clawdiab/gojek-auth');
+
+const auth = new AuthApi(createIOSDeviceConfig());
+
+// Check login methods
+const methods = await auth.loginMethods('81234567890');
+
+// Request OTP
+const otp = await auth.requestOTP('81234567890', methods.data.verification_id);
+
+// Verify OTP
+const verify = await auth.verifyOTP('1234', otp.data.otp_token, methods.data.verification_id);
+
+// Get access token
+const token = await auth.exchangeToken(verify.data.auth_code, verify.data.account_id);
+console.log(token.data.access_token);
+```
 
 ## References
 
