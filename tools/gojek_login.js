@@ -74,7 +74,7 @@ function getHeaders() {
 function makeRequest(method, urlPath, body, headers) {
   return new Promise((resolve, reject) => {
     const options = {
-      hostname: 'goid.gojekapi.com',
+      hostname: 'accounts.goto-products.com',
       path: urlPath,
       method: method,
       headers: headers,
@@ -107,7 +107,7 @@ async function requestOTP(phoneNumber) {
   const headers = getHeaders();
   const body = {
     client_id: process.env.GOJEK_CLIENT_ID || 'gojek:consumer:app',
-    client_secret: process.env.GOJEK_CLIENT_SECRET || 'pGwQ7oi8bKqqwvid09UrjqpkMEHklb',
+    client_secret: process.env.GOJEK_CLIENT_SECRET || (() => { throw new Error('GOJEK_CLIENT_SECRET env var required'); })(),
     country_code: '+62',
     login_type: 'otp_whatsapp',
     magic_link_ref: '',
@@ -144,7 +144,7 @@ async function verifyOTP(otpToken, otpCode) {
   const headers = getHeaders();
   const body = {
     client_id: process.env.GOJEK_CLIENT_ID || 'gojek:consumer:app',
-    client_secret: process.env.GOJEK_CLIENT_SECRET || 'pGwQ7oi8bKqqwvid09UrjqpkMEHklb',
+    client_secret: process.env.GOJEK_CLIENT_SECRET || (() => { throw new Error('GOJEK_CLIENT_SECRET env var required'); })(),
     data: {
       otp: otpCode,
       otp_token: otpToken,

@@ -44,7 +44,7 @@ jadx -d output/ gojek.apk
 
 # Search for client_secret
 grep -r "client_secret" output/
-grep -r "pGwQ7oi8bKqqwvid09UrjqpkMEHklb" output/  # old secret, find the new one
+grep -r "<YOUR_CLIENT_SECRET>" output/  # old secret, find the new one
 ```
 
 ### 3. Authentication Flow

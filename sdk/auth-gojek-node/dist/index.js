@@ -3,7 +3,7 @@
  * Gojek Authentication SDK
  * Handles authentication via accounts.goto-products.com
  *
- * Based on captured iOS traffic from Gojek app v5.57.1
+ * Based on captured iOS traffic from Gojek app v5.57.2
  *
  * LOGIN FLOWS:
  *

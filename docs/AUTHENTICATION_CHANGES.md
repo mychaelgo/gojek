@@ -65,7 +65,7 @@ Get available login methods for a phone number.
   "email": "",
   "client_id": "gojek:consumer:app",
   "country_code": "+62",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb"
+  "client_secret": "<YOUR_CLIENT_SECRET>"
 }
 ```
 
@@ -97,7 +97,7 @@ Initiate verification (PIN or OTP).
   "verification_method": "goto_pin",
   "is_multiple_method": true,
   "phone_number": "<PHONE_NUMBER>",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
   "verification_id": "<VERIFICATION_ID>",
   "flow": "login_1fa",
   "country_code": "+62",
@@ -145,7 +145,7 @@ Verify PIN or OTP code.
   "flow": "login_1fa",
   "client_id": "gojek:consumer:app",
   "verification_id": "<VERIFICATION_ID>",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
   "verification_method": "goto_pin",
   "data": {
     "challenge_id": "4e78c613-906a-4077-969d-89cc74ab5660",
@@ -160,7 +160,7 @@ Verify PIN or OTP code.
   "flow": "login_1fa",
   "client_id": "gojek:consumer:app",
   "verification_id": "<VERIFICATION_ID>",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
   "verification_method": "otp_sms",
   "data": {
     "otp": "1234",
@@ -191,7 +191,7 @@ Verification-Token: Bearer <verification_token>
 **Request:**
 ```json
 {
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
   "client_id": "gojek:consumer:app"
 }
 ```
@@ -226,7 +226,7 @@ Exchange verification token for access token.
   "grant_type": "cvs",
   "client_id": "gojek:consumer:app",
   "account_id": "<ACCOUNT_ID>",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb"
+  "client_secret": "<YOUR_CLIENT_SECRET>"
 }
 ```
 
@@ -247,10 +247,10 @@ SSO login for trusted devices.
 **Request:**
 ```json
 {
-  "host_device_id": "97163216-A917-4A09-AD90-3F48E7C13E4F",
+  "host_device_id": "<DEVICE_UUID>",
   "authorizer_id": "gopay:consumer:app",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
-  "client_device_id": "97163216-A917-4A09-AD90-3F48E7C13E4F",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
+  "client_device_id": "<DEVICE_UUID>",
   "sha_key": "com.go-jek.ios"
 }
 ```
@@ -263,7 +263,7 @@ SSO login for trusted devices.
       {
         "account_id": "<ACCOUNT_ID>",
         "fullname": "<FULL_NAME>",
-        "email": "admin@mychaelgo.com",
+        "email": "<EMAIL>",
         "phone_number": "<PHONE_NUMBER>",
         "country_code": "+62",
         "image": "",
@@ -289,8 +289,8 @@ All requests require these headers:
 | X-PhoneMake | Device manufacturer | `Apple` |
 | X-PhoneModel | Device model | `Apple, iPhone 17 Pro Max` |
 | X-Platform | Platform | `iOS` |
-| X-UniqueId | Device UUID | `97163216-A917-4A09-AD90-3F48E7C13E4F` |
-| X-Session-ID | Session UUID | `F7FC4B18-AA64-49A6-975F-76EC1123E06B` |
+| X-UniqueId | Device UUID | `<DEVICE_UUID>` |
+| X-Session-ID | Session UUID | `<SESSION_UUID>` |
 | X-M1 | Timestamp token | `13:1001,14:1777126222,3:1777119284470-9716321,12:VKEY_DISABLED` |
 | X-E1 | Request signature | `ea9573a051acb3100ab51177766d7fd9...` |
 | X-E2 | Device fingerprint | `C3948F5848C29AB28455A1BFA32A8` |
@@ -384,7 +384,7 @@ Tokens are approximately 1300 characters long and are deflated before encryption
 | Parameter | Value |
 |-----------|-------|
 | client_id | `gojek:consumer:app` |
-| client_secret | `pGwQ7oi8bKqqwvid09UrjqpkMEHklb` |
+| client_secret | `<YOUR_CLIENT_SECRET>` |
 | authorizer_id | `gopay:consumer:app` |
 
 ## Error Codes

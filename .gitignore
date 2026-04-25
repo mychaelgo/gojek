@@ -36,17 +36,12 @@ jspm_packages
 # Optional REPL history
 .node_repl_history
 
-example/
-
 .idea/
 
 # Captured traffic and tokens (PII)
-*.json
-!package.json
-!package-lock.json
-!tsconfig.json
-all_traffic*.log
 gojek_*.json
+all_traffic*.log
+
 # Sensitive files
 .env
 *.apk
@@ -54,6 +49,3 @@ gojek_*.json
 *.cer
 *.pem
 __pycache__/
-package-lock.json
-package.json
-

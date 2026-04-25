@@ -18,7 +18,7 @@ The iOS app uses a different authentication flow than Android. Key differences:
 {
   "host_device_id": "<device-uuid>",
   "authorizer_id": "gopay:consumer:app",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
   "client_device_id": "<device-uuid>",
   "sha_key": "com.go-jek.ios"
 }
@@ -50,7 +50,7 @@ The iOS app uses a different authentication flow than Android. Key differences:
 {
   "client_id": "gojek:consumer:app",
   "account_id": "<account-id>",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
   "grant_type": "auth_code",
   "token": "<auth-code-from-sso-or-otp>"
 }
@@ -77,7 +77,7 @@ The iOS app uses a different authentication flow than Android. Key differences:
   "email": "",
   "client_id": "gojek:consumer:app",
   "country_code": "+62",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb",
+  "client_secret": "<YOUR_CLIENT_SECRET>",
   "phone_number": "<phone-number>"
 }
 ```
@@ -105,7 +105,7 @@ The iOS app uses a different authentication flow than Android. Key differences:
   "verification_method": "otp_sms",
   "country_code": "+62",
   "phone_number": "<phone-number>",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb"
+  "client_secret": "<YOUR_CLIENT_SECRET>"
 }
 ```
 
@@ -131,7 +131,7 @@ The iOS app uses a different authentication flow than Android. Key differences:
   "verification_id": "<from login/methods>",
   "otp_token": "<from cvs/initiate>",
   "otp": "1234",
-  "client_secret": "pGwQ7oi8bKqqwvid09UrjqpkMEHklb"
+  "client_secret": "<YOUR_CLIENT_SECRET>"
 }
 ```
 
@@ -185,7 +185,7 @@ Tokens are JWE (JSON Web Encryption) format:
 ## Credentials
 
 - `client_id: gojek:consumer:app`
-- `client_secret: pGwQ7oi8bKqqwvid09UrjqpkMEHklb`
+- `client_secret: <YOUR_CLIENT_SECRET>`
 - `authorizer_id: gopay:consumer:app`
 
 ## Key Differences from Android
